@@ -57,42 +57,24 @@ fi
 
 PROMPT="$(load_prompt "$PROMPT_FILE")"
 
-# Run Codex non-interactively: JSONL events to stdout, last message to file.
-# workspace-write sandbox: Codex edits files in the repo and runs commands
-# (lint/build); no network, no destructive access outside the workspace.
-codex exec \
-    --json \
-    --skip-git-repo-check \
-    --sandbox workspace-write \
-    --color never \
-    -c model="$CODEX_MODEL" \
-    -c model_reasoning_effort="$CODEX_EFFORT" \
-    -o "$REPORT_FILE" \
-    "$PROMPT" \
-    </dev/null \
-    >"$EVENTS_FILE" \
-    2> "$EVENTS_FILE.stderr" || {
-        rc=$?
-        echo "error: codex exec failed (rc=$rc)" >&2
-        echo "stderr tail:" >&2
-        tail -20 "$EVENTS_FILE.stderr" >&2
-        exit 1
-    }
-
-THREAD_ID="$(jq -r 'select(.type == "thread.started") | .thread_id' \
-                "$EVENTS_FILE" 2>/dev/null | head -1)"
-
-if [ -z "$THREAD_ID" ] || [ "$THREAD_ID" = "null" ]; then
-    echo "error: no thread.started event found in $EVENTS_FILE" >&2
+# Run the configured agent non-interactively. The implement role resolves
+# to a workspace-write sandbox (see trip_sandbox in agent.sh): the agent
+# edits files in the repo and runs lint/build, with no network and no
+# destructive access outside the workspace.
+SESSION_REF="$(agent_start "$PROMPT" "$REPORT_FILE" "$EVENTS_FILE")" || {
+    rc=$?
+    echo "error: $(agent_explain_rc "$rc") [provider=$TRIP_PROVIDER]" >&2
+    echo "stderr tail:" >&2
+    tail -20 "$EVENTS_FILE.stderr" >&2 2>/dev/null || true
     echo "first 20 events:" >&2
-    head -20 "$EVENTS_FILE" >&2
+    head -20 "$EVENTS_FILE" >&2 2>/dev/null || true
     exit 1
-fi
+}
 
-printf '%s\n' "$THREAD_ID" > "$THREAD_FILE"
+printf '%s\n' "$SESSION_REF" > "$THREAD_FILE"
 echo "started implementation session for $TARGET"
-echo "  thread id:   $THREAD_ID"
-echo "  model/effort: $CODEX_MODEL / $CODEX_EFFORT"
+echo "  session:      $SESSION_REF"
+echo "  model/effort: $TRIP_MODEL_ID / $TRIP_EFFORT ($TRIP_PROVIDER)"
 echo "  report file: $REPORT_FILE"
 echo "---"
 cat "$REPORT_FILE"
