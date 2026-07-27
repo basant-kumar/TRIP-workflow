@@ -48,43 +48,22 @@ fi
 
 PROMPT="$(load_prompt "$PROMPT_FILE")"
 
-# Run Codex non-interactively: JSONL events to stdout, last message to file.
-# stdin closed to skip the "reading from stdin" detour.
-# read-only sandbox: Codex only inspects files, never modifies them.
-codex exec \
-    --json \
-    --skip-git-repo-check \
-    --sandbox read-only \
-    --color never \
-    -c model="$CODEX_MODEL" \
-    -c model_reasoning_effort="$CODEX_EFFORT" \
-    -o "$REVIEW_FILE" \
-    "$PROMPT" \
-    </dev/null \
-    >"$EVENTS_FILE" \
-    2> "$EVENTS_FILE.stderr" || {
-        rc=$?
-        echo "error: codex exec failed (rc=$rc)" >&2
-        echo "stderr tail:" >&2
-        tail -20 "$EVENTS_FILE.stderr" >&2
-        exit 1
-    }
-
-# Capture thread_id from the first thread.started event.
-THREAD_ID="$(jq -r 'select(.type == "thread.started") | .thread_id' \
-                "$EVENTS_FILE" 2>/dev/null | head -1)"
-
-if [ -z "$THREAD_ID" ] || [ "$THREAD_ID" = "null" ]; then
-    echo "error: no thread.started event found in $EVENTS_FILE" >&2
+# Run the configured agent non-interactively under a read-only sandbox:
+# the reviewer only inspects files, never modifies them.
+SESSION_REF="$(agent_start "$PROMPT" "$REVIEW_FILE" "$EVENTS_FILE")" || {
+    rc=$?
+    echo "error: $(agent_explain_rc "$rc") [provider=$TRIP_PROVIDER]" >&2
+    echo "stderr tail:" >&2
+    tail -20 "$EVENTS_FILE.stderr" >&2 2>/dev/null || true
     echo "first 20 events:" >&2
-    head -20 "$EVENTS_FILE" >&2
+    head -20 "$EVENTS_FILE" >&2 2>/dev/null || true
     exit 1
-fi
+}
 
-printf '%s\n' "$THREAD_ID" > "$THREAD_FILE"
+printf '%s\n' "$SESSION_REF" > "$THREAD_FILE"
 echo "started review session for $TARGET"
-echo "  thread id:   $THREAD_ID"
-echo "  model/effort: $CODEX_MODEL / $CODEX_EFFORT"
+echo "  session:      $SESSION_REF"
+echo "  model/effort: $TRIP_MODEL_ID / $TRIP_EFFORT ($TRIP_PROVIDER)"
 echo "  review file: $REVIEW_FILE"
 echo "---"
 cat "$REVIEW_FILE"

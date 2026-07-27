@@ -1,0 +1,21 @@
+{
+  "$comment": [
+    "Copy this to your project root as trip.config.json and edit.",
+    "It lives outside .claude/skills/ on purpose: TRIP-upgrade replaces",
+    "skills/ wholesale, so anything kept in there is reverted on upgrade.",
+    "Run: bash .claude/skills/codex-plan-review/scripts/list-models.sh",
+    "to print every alias you can use below."
+  ],
+
+  "models": {
+    "implement": "luna",
+    "plan-review": "sol",
+    "code-review": "sol"
+  },
+
+  "effort": {
+    "implement": "xhigh",
+    "plan-review": "xhigh",
+    "code-review": "xhigh"
+  }
+}

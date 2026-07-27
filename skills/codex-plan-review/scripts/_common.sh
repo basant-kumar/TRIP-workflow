@@ -12,16 +12,86 @@ SKILL_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 export STATE_DIR
 mkdir -p "$STATE_DIR"
 
-# Model/effort per flow (single source of truth for all codex skills):
-# implementation runs Luna, reviews (plan + code) run Sol, effort xhigh.
-# Adjust these defaults to your preferred models.
-# CODEX_MODEL / CODEX_EFFORT act as per-run overrides.
+# The role this run is playing. Derived from the state dir, which each
+# skill sets to its own directory before sourcing this file.
 case "$STATE_DIR" in
-    *codex-implement*) CODEX_MODEL="${CODEX_MODEL:-gpt-5.6-luna}" ;;
-    *)                 CODEX_MODEL="${CODEX_MODEL:-gpt-5.6-sol}" ;;
+    *codex-implement*)   TRIP_ROLE="implement"   ;;
+    *codex-code-review*) TRIP_ROLE="code-review" ;;
+    *)                   TRIP_ROLE="plan-review" ;;
 esac
-CODEX_EFFORT="${CODEX_EFFORT:-xhigh}"
+export TRIP_ROLE
+
+# shellcheck source=models.sh
+source "$(dirname "${BASH_SOURCE[0]}")/models.sh"
+
+# ---------------------------------------------------------------------------
+# Config: which model plays which role.
+#
+# trip.config.json lives at the PROJECT root, deliberately outside
+# skills/ — `TRIP-upgrade` replaces skills/ wholesale, so a config kept
+# in here would be silently reverted on every upgrade.
+# ---------------------------------------------------------------------------
+find_trip_config() {
+    if [ -n "${TRIP_CONFIG-}" ]; then
+        if [ ! -f "$TRIP_CONFIG" ]; then
+            echo "error: TRIP_CONFIG set but not found: $TRIP_CONFIG" >&2
+            return 1
+        fi
+        printf '%s' "$TRIP_CONFIG"
+        return 0
+    fi
+    local dir="$PWD"
+    while [ "$dir" != "/" ]; do
+        if [ -f "$dir/trip.config.json" ]; then
+            printf '%s' "$dir/trip.config.json"
+            return 0
+        fi
+        dir="$(dirname "$dir")"
+    done
+    return 0  # no config anywhere: built-in defaults apply
+}
+
+TRIP_CONFIG_FILE="$(find_trip_config)"
+if [ -n "$TRIP_CONFIG_FILE" ] && ! jq -e . "$TRIP_CONFIG_FILE" >/dev/null 2>&1; then
+    echo "error: $TRIP_CONFIG_FILE is not valid JSON" >&2
+    exit 1
+fi
+export TRIP_CONFIG_FILE
+
+# cfg_get <jq-path> -> value, or empty when unset/absent
+cfg_get() {
+    [ -n "$TRIP_CONFIG_FILE" ] || return 0
+    jq -r "$1 // empty" "$TRIP_CONFIG_FILE" 2>/dev/null
+}
+
+# Precedence, highest first:
+#   TRIP_MODEL / CODEX_MODEL env  (per-run override)
+#   trip.config.json .models.<role>
+#   built-in default
+_trip_selection="${TRIP_MODEL:-${CODEX_MODEL:-}}"
+[ -n "$_trip_selection" ] || _trip_selection="$(cfg_get ".models.\"$TRIP_ROLE\"")"
+if [ -z "$_trip_selection" ]; then
+    case "$TRIP_ROLE" in
+        implement) _trip_selection="luna" ;;
+        *)         _trip_selection="sol"  ;;
+    esac
+fi
+
+resolve_model "$_trip_selection" || exit 1
+
+TRIP_EFFORT="${TRIP_EFFORT:-${CODEX_EFFORT:-}}"
+[ -n "$TRIP_EFFORT" ] || TRIP_EFFORT="$(cfg_get ".effort.\"$TRIP_ROLE\"")"
+[ -n "$TRIP_EFFORT" ] || TRIP_EFFORT="$TRIP_DEFAULT_EFFORT"
+
+export TRIP_PROVIDER TRIP_MODEL_ID TRIP_EFFORT
+# Kept for backwards compatibility with any external caller that reads
+# these; the scripts themselves now use TRIP_MODEL_ID / TRIP_EFFORT.
+CODEX_MODEL="$TRIP_MODEL_ID"
+CODEX_EFFORT="$TRIP_EFFORT"
 export CODEX_MODEL CODEX_EFFORT
+
+# shellcheck source=agent.sh
+source "$(dirname "${BASH_SOURCE[0]}")/agent.sh"
 
 # Derive a per-target key from a path-like string. For real paths we
 # resolve to absolute; for non-path targets (branch names, commit

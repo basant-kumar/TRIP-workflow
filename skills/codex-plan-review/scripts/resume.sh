@@ -48,32 +48,23 @@ if [ ! -f "$THREAD_FILE" ]; then
     echo "       run start.sh first." >&2
     exit 2
 fi
-THREAD_ID="$(cat "$THREAD_FILE")"
+SESSION_REF="$(cat "$THREAD_FILE")"
 
 PROMPT="$(load_prompt "$PROMPT_FILE")"
 
-# resume inherits sandbox from the original session; --sandbox and --color
-# are not accepted by `codex exec resume`.
-codex exec resume "$THREAD_ID" \
-    --skip-git-repo-check \
-    --json \
-    -c model="$CODEX_MODEL" \
-    -c model_reasoning_effort="$CODEX_EFFORT" \
-    -o "$REVIEW_FILE" \
-    "$PROMPT" \
-    </dev/null \
-    >"$EVENTS_FILE" \
-    2> "$EVENTS_FILE.stderr" || {
-        rc=$?
-        echo "error: codex exec resume failed (rc=$rc)" >&2
-        echo "stderr tail:" >&2
-        tail -20 "$EVENTS_FILE.stderr" >&2
-        exit 1
-    }
+# Routed back to whichever CLI owns this session (see agent.sh).
+SESSION_REF="$(agent_resume "$SESSION_REF" "$PROMPT" "$REVIEW_FILE" "$EVENTS_FILE")" || {
+    rc=$?
+    echo "error: resume failed: $(agent_explain_rc "$rc")" >&2
+    echo "stderr tail:" >&2
+    tail -20 "$EVENTS_FILE.stderr" >&2 2>/dev/null || true
+    exit 1
+}
 
+printf '%s\n' "$SESSION_REF" > "$THREAD_FILE"
 echo "resumed review session for $TARGET"
-echo "  thread id:   $THREAD_ID"
-echo "  model/effort: $CODEX_MODEL / $CODEX_EFFORT"
+echo "  session:      $SESSION_REF"
+echo "  model/effort: $TRIP_MODEL_ID / $TRIP_EFFORT ($TRIP_PROVIDER)"
 echo "  review file: $REVIEW_FILE"
 echo "---"
 cat "$REVIEW_FILE"
