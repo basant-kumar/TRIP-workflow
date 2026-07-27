@@ -10,6 +10,8 @@ source "$SCRIPT_DIR/models.sh"
 echo "Predefined models (alias / provider / model-id / default effort):"
 trip_models_list
 echo ""
+echo "Effort levels: low (4096) medium (10000) high (20000) xhigh (32000)"
+echo ""
 
 CFG=""
 dir="$PWD"
@@ -24,10 +26,14 @@ else
     echo "Config: (none found — built-in defaults in use)"
 fi
 
-printf '\n%-14s %-10s %-8s %s\n' ROLE ALIAS PROVIDER MODEL
+printf '\n%-14s %-10s %-8s %-18s %s\n' ROLE ALIAS PROVIDER MODEL EFFORT
 for role in implement plan-review code-review; do
     sel=""
-    [ -n "$CFG" ] && sel="$(jq -r ".models.\"$role\" // empty" "$CFG" 2>/dev/null)"
+    eff=""
+    if [ -n "$CFG" ]; then
+        sel="$(jq -r ".models.\"$role\" // empty" "$CFG" 2>/dev/null)"
+        eff="$(jq -r ".effort.\"$role\" // empty" "$CFG" 2>/dev/null)"
+    fi
     if [ -z "$sel" ]; then
         case "$role" in
             implement) sel="luna" ;;
@@ -35,8 +41,20 @@ for role in implement plan-review code-review; do
         esac
     fi
     if resolve_model "$sel" 2>/dev/null; then
-        printf '%-14s %-10s %-8s %s\n' "$role" "$sel" "$TRIP_PROVIDER" "$TRIP_MODEL_ID"
+        # Empty .effort means the model's default applies; flag it as such
+        # so the table never implies a level the config does not set.
+        if [ -n "$eff" ]; then
+            case "$eff" in
+                low|medium|high|xhigh) ;;
+                *) eff="$eff (INVALID)" ;;
+            esac
+        else
+            eff="$TRIP_DEFAULT_EFFORT (default)"
+        fi
+        printf '%-14s %-10s %-8s %-18s %s\n' \
+            "$role" "$sel" "$TRIP_PROVIDER" "$TRIP_MODEL_ID" "$eff"
     else
-        printf '%-14s %-10s %-8s %s\n' "$role" "$sel" "?" "UNKNOWN — fix your config"
+        printf '%-14s %-10s %-8s %-18s %s\n' \
+            "$role" "$sel" "?" "UNKNOWN — fix your config" "-"
     fi
 done
