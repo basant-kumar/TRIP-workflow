@@ -83,6 +83,17 @@ TRIP_EFFORT="${TRIP_EFFORT:-${CODEX_EFFORT:-}}"
 [ -n "$TRIP_EFFORT" ] || TRIP_EFFORT="$(cfg_get ".effort.\"$TRIP_ROLE\"")"
 [ -n "$TRIP_EFFORT" ] || TRIP_EFFORT="$TRIP_DEFAULT_EFFORT"
 
+# Catch typos here. Unvalidated, a misspelt level falls through to the
+# 20000-token default in agent.sh, which is invisible in the output —
+# you would think you were running xhigh and quietly not be.
+case "$TRIP_EFFORT" in
+    low|medium|high|xhigh) ;;
+    *)
+        echo "error: unknown effort '$TRIP_EFFORT' for role '$TRIP_ROLE'" >&2
+        echo "valid levels: low, medium, high, xhigh" >&2
+        exit 1 ;;
+esac
+
 export TRIP_PROVIDER TRIP_MODEL_ID TRIP_EFFORT
 # Kept for backwards compatibility with any external caller that reads
 # these; the scripts themselves now use TRIP_MODEL_ID / TRIP_EFFORT.
